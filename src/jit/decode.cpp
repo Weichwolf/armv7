@@ -620,6 +620,7 @@ bool Instruction::terminates() const {
 std::vector<Program> decode(Image &image) {
   std::vector<Program> programs;
   for (std::size_t id = 0; id < image.variants.size(); ++id) {
+    const auto first = programs.size();
     const auto &variant = image.variants[id];
     std::vector<Instruction> code;
     unsigned it = 0;
@@ -631,6 +632,7 @@ std::vector<Program> decode(Image &image) {
     }
     if (it) { refuse(image.identity, code.back().address, "truncated IT block"); }
     std::set<std::uint32_t> heads, functions;
+    std::vector<bool> inside_loop(code.size());
     for (const auto &edge : image.transitions) {
       if (edge.source_variant == variant.id) { heads.insert(edge.address); }
     }
@@ -647,6 +649,15 @@ std::vector<Program> decode(Image &image) {
         if (target != code.end() && target->address == i.imm && target->it) {
           refuse(image.identity, i.address, "branch into an IT block");
         }
+        // Defer a soft cut inside a compact loop. Otherwise the back
+        // edge, its call sites and the matching returns may all land in
+        // different units. A long chain of overlaps still hits the cap.
+        if (i.op == Op::branch && !i.link && i.imm < i.address && i.address - i.imm <= 256 &&
+            target != code.end() && target->address == i.imm) {
+          auto first_inside = target - code.begin() + 1;
+          auto last = &i - code.data() + 1;
+          std::fill(inside_loop.begin() + first_inside, inside_loop.begin() + last, true);
+        }
         heads.insert(i.imm);
         if (i.link) { functions.insert(i.imm); }
       }
@@ -657,11 +668,10 @@ std::vector<Program> decode(Image &image) {
       image.floating |= i.op >= Op::fp_load;
       const bool gap = j == 0 || code[j - 1].next() != i.address;
       const bool head = gap || heads.contains(i.address);
-      // Bound compile cost while keeping natural loop bodies together.
-      if (j == 0 || (!i.it && ((programs.back().instructions.size() >= 128 &&
-                                (gap || functions.contains(i.address))) ||
-                               (head && programs.back().instructions.size() >= 256) ||
-                               programs.back().instructions.size() >= 384))) {
+      const auto length = j ? programs.back().instructions.size() : 0;
+      const bool cut =
+          (length >= 128 && (gap || functions.contains(i.address))) || (length >= 256 && head);
+      if (j == 0 || (!i.it && ((cut && !inside_loop[j]) || length >= 384))) {
         programs.emplace_back();
         image.units.push_back({.variant = id, .pcs = {}, .predicates = {}});
       }
@@ -672,6 +682,7 @@ std::vector<Program> decode(Image &image) {
       unit.pcs.push_back(i.address);
       unit.predicates.push_back(static_cast<std::uint8_t>(i.it));
     }
+    link_calls(std::span(programs).subspan(first));
   }
   return programs;
 }

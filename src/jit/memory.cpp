@@ -140,6 +140,25 @@ void Lowering::memory(const Instruction &i) {
     const auto count = floating ? i.width : unsigned(std::popcount(i.imm));
     auto *next = ir_.CreateAdd(base, word((i.up ? count : 0 - count) * 4));
     auto *start = i.up ? base : next;
+    // Prove the whole transfer fits before changing a register or a
+    // memory word. Fall back to the per-word tail for a split range,
+    // a device, ROM or an unaligned address. That path also preserves
+    // the prefix of a transfer that faults on a later word.
+    const bool checked = image_.options.memory_mode == CompileOptions::MemoryMode::exact ||
+                         std::ranges::any_of(variant_.layout, &RegionLayout::device);
+    if (tail_ && count > 1 && checked) {
+      const auto extent = std::uint64_t{count} * 4;
+      const auto ram = std::ranges::find_if(variant_.layout, [&](const auto &region) {
+        return !region.device && region.readable && region.writable && region.size >= extent;
+      });
+      if (ram != variant_.layout.end()) {
+        auto *offset = ir_.CreateSub(start, word(ram->address));
+        auto *fits = ir_.CreateICmpULE(offset, word(std::uint32_t(ram->size - extent)));
+        auto *aligned = ir_.CreateIsNull(ir_.CreateAnd(start, word(3)));
+        guard(ir_.CreateAnd(fits, aligned), i, Signal::bound);
+        granted_ram_ = std::size_t(ram - variant_.layout.begin());
+      }
+    }
     unsigned k = 0;
     for (unsigned j = 0; j < (floating ? count : 16U); ++j) {
       if (!floating && !(i.imm & (1U << j))) { continue; }
@@ -155,6 +174,7 @@ void Lowering::memory(const Instruction &i) {
         access(i, address, 4, floating ? fp(i.d + j) : reg(j));
       }
     }
+    granted_ram_.reset();
     if (i.writeback) { write(i.n, next); }
     return;
   }

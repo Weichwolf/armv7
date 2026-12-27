@@ -40,6 +40,26 @@ multiplexing accounted for. Report unavailable counters separately. Use an
 idle host and repeat before interpreting a timing difference. A short
 workload can move between performance and efficiency cores.
 
+## Scattered calls
+
+The additional [calls program](calls.s) has its own selector. It leaves the
+definitions of K1 through K6 and the selection by "all" unchanged.
+
+~~~sh
+build/release/armv7_bench calls exact
+build/release/armv7_bench calls direct
+~~~
+
+Run 1,048,576 iterations with four out-of-line checks, including a nested
+call, an early exit and transfers of five stack words. Nonexecuted padding
+separates the functions. A scalar host recurrence independently calculates
+the final count and checksum. Check the written word, remaining iterations,
+stack pointer, instruction and cycle totals. For the first nine iterations
+of a shorter run, replay **every** intermediate instruction and cycle grant
+from the same snapshot. Compare to single steps, including the stack, data
+word and all registers. The core suite also exercises a yield and a bus
+fault inside a distant callee.
+
 ## CoreMark
 
 The optional port compiles an unmodified external

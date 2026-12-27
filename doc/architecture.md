@@ -19,8 +19,9 @@ The memory and interrupt interfaces follow the [family contract](core-contract.m
 3. The [lowering](../src/jit/lower.cpp) forms basic blocks, natural loops and
    independently compilable units, normally splitting near calls and gaps
    after 128 instructions, other heads after 256, or after 384 instructions
-   outside IT. These are compilation boundaries. No run length enters the
-   image. Each touched architectural register has a local slot promoted to
+   outside IT. A short backwards branch can defer either of the first
+   two boundaries through the end of its loop. These are compilation
+   boundaries. No run length enters the image. Each touched architectural register has a local slot promoted to
    SSA. Direct edges share values. A local indirect-target switch handles
    returns and table branches. Cross-unit edges dispatch through the owner's
    prepared address map.
@@ -37,7 +38,22 @@ The memory and interrupt interfaces follow the [family contract](core-contract.m
    block or partial path. A short statically known leaf with intact LR can
    share the caller's grant. The [measurements](benchmarks.md) cover these
    changes and the original paths.
-6. The native backend materializes every export before installation. The
+6. [Short service calls](../src/jit/calls.cpp) can share a unit with their
+   caller even if the code is scattered. For a backwards branch covering
+   up to 256 bytes, follow direct calls in the loop and one additional call
+   level. Keep one forward path to a return, with at most 32 block visits
+   and 48 instructions per search and 192 additional instructions per unit.
+   These limits bound preparation. They make no claim about run-time branch
+   direction. Other paths still dispatch to the original target. Copies
+   use the same instruction lowering, IT state, transition checks, return
+   target validation, partial blocks and bus protocol. The installation
+   table retains a single canonical owner of each PC.
+7. [Multiple transfers](../src/jit/memory.cpp) can check a complete aligned
+   RAM interval before touching the first word. A failed range check takes
+   the ordinary per-word instruction path. A yield completes the instruction.
+   A fault on the second word retains the completed first access and prevents
+   final writeback. Tests cover a split between RAM and I/O in each direction.
+8. The native backend materializes every export before installation. The
    standard builder uses LLVM ORC. Consumer builders receive self-contained
    modules. The owner binds spans, verifies executable bytes and resolves
    valid halfword addresses into a sparse page table. One linked image can
