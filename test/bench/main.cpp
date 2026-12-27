@@ -420,19 +420,117 @@ struct Case {
               << std::flush;
   }
 };
+
+void calls(Mode mode) {
+  auto code = fixture::program("calls");
+  fixture::Reservation view(code);
+  const std::array regions{Memory::Region{0, view.rom(), true, false, true},
+                           Memory::Region{base, view.ram()}};
+  const std::array layout{RegionLayout{0, view.rom().size(), true, false, true},
+                          RegionLayout{base, view.ram().size(), true, true}};
+  CodeSpan span{origin, code};
+  CodeVariant variant{0, {&span, 1}, {&origin, 1}};
+  VariantLayout fixed{0, layout};
+  CodeImage image{"scattered calls", {&variant, 1}, {&fixed, 1}, {}, {}};
+  Core cpu(Memory::complete(regions, view.views()));
+  auto native = Core::compile(image, {.memory_mode = mode, .callbacks = {}});
+  auto begin = std::chrono::steady_clock::now();
+  auto report = cpu.install(native, 0);
+  double install = std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
+  Registers regs;
+  regs.r[4] = base;
+  regs.r[13] = stack;
+  regs.r[15] = origin;
+  auto start = [&](unsigned count) {
+    std::ranges::fill(view.ram(), std::byte{});
+    regs.r[2] = count;
+    cpu.set_registers(regs);
+    return cpu.state().progress;
+  };
+  // Compare every intermediate grant across both branches and nested calls.
+  auto before = start(9);
+  auto saved = cpu.save();
+  while (cpu.run(1).execution == ExecutionState::ready) {
+    auto single = cpu.state();
+    check(single.progress.instructions < 300, "short call budget");
+    auto ram = std::vector<std::byte>(view.ram().begin(), view.ram().begin() + 4);
+    auto sp = view.ram().subspan(stack - base - 20, 20);
+    ram.insert(ram.end(), sp.begin(), sp.end());
+    for (bool timed : {false, true}) {
+      cpu.restore(saved);
+      std::ranges::fill(view.ram().first(4), std::byte{});
+      std::ranges::fill(sp, std::byte{});
+      auto grant = timed ? cpu.run_until(single.progress.base_cycles)
+                         : cpu.run(single.progress.instructions - before.instructions);
+      auto current = cpu.state();
+      check(grant.execution == ExecutionState::ready && single.registers == current.registers &&
+                single.progress == current.progress &&
+                std::ranges::equal(view.ram().first(4), std::span(ram).first(4)) &&
+                std::ranges::equal(sp, std::span(ram).last(20)),
+            "call continuation");
+    }
+  }
+  check(cpu.state().execution == ExecutionState::stopped, "short calls");
+  constexpr unsigned turns = 1048576;
+  cpu.restore(saved);
+  start(turns);
+  saved = cpu.save();
+  std::uint32_t mix = 0, work = 0;
+  Counters counters;
+  std::array<Measurement, 3> runs{}, refs{};
+  Progress progress{};
+  for (unsigned j = 0; j < 4; ++j) {
+    cpu.restore(saved);
+    std::ranges::fill(view.ram(), std::byte{});
+    auto run = measure(counters, [&] { (void)cpu.run(100000000); });
+    auto ref = measure(counters, [&] {
+      work = mix = 0;
+      for (std::uint32_t k = 0; k < turns; ++k) {
+        work += 3 * ((k & 7) == 0) + (k & 1);
+        mix = std::rotr(mix ^ k, 13) + work;
+      }
+    });
+    const auto result = cpu.state();
+    const auto &r = result.registers.r;
+    std::uint32_t stored{};
+    std::memcpy(&stored, view.ram().data(), 4);
+    check(result.execution == ExecutionState::stopped && r[0] == mix && r[1] == work && r[2] == 0 &&
+              r[3] == turns && stored == turns && r[4] == base && r[13] == stack,
+          "scattered calls");
+    progress = result.progress;
+    check(progress == Progress{26345473, 64880639}, "scattered call totals");
+    if (j) {
+      runs[j - 1] = run;
+      refs[j - 1] = ref;
+    }
+  }
+  std::ranges::sort(runs, {}, &Measurement::seconds);
+  std::ranges::sort(refs, {}, &Measurement::seconds);
+  auto &run = runs[1];
+  const double count = double(progress.instructions);
+  std::cout << "calls," << (mode == Mode::direct ? "direct" : "exact") << ','
+            << progress.instructions << ',' << progress.base_cycles << ",0,"
+            << run.instructions / count << ',' << run.cycles / count << ',' << count / run.seconds
+            << ',' << run.seconds / refs[1].seconds << ',' << report.seconds << ','
+            << report.native_bytes << ',' << install << '\n';
+}
 }
 
 int main(int argc, char **argv) {
   try {
     const std::string_view which = argc > 1 ? argv[1] : "all", mode = argc > 2 ? argv[2] : "direct";
     check(argc <= 3 && (mode == "exact" || mode == "direct") &&
-              (which == "all" ||
+              (which == "all" || which == "calls" ||
                (which.size() == 2 && which[0] == 'K' && which[1] >= '1' && which[1] <= '6')),
-          "usage: armv7_bench [all|K1..K6] [exact|direct]");
+          "usage: armv7_bench [all|K1..K6|calls] [exact|direct]");
     std::cout << std::setprecision(9)
               << "kernel,mode,guest_instructions,guest_cycles,interrupts,host_instructions_per_"
                  "guest,host_cycles_per_guest,guest_per_second,native_over_clang_O3_seconds,"
                  "preparation_seconds,native_text_bytes,install_seconds\n";
+    if (which == "calls") {
+      calls(mode == "direct" ? Mode::direct : Mode::exact);
+      return 0;
+    }
     for (unsigned k = 1; k <= 6; ++k) {
       if (which == "all" || which[1] == '0' + int(k)) {
         Case(k).measure_all(mode == "direct" ? Mode::direct : Mode::exact);

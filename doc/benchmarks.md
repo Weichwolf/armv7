@@ -55,6 +55,36 @@ edges. [Grouping the call](../src/jit/lower.cpp) with a proven straight-line
 leaf improved K4. A short budget still enters the ordinary cold continuation.
 K6 remains dominated by frequent owner returns and interrupt handling.
 
+## Scattered calls
+
+The [additional workload](../test/bench/README.md#scattered-calls) keeps the
+same guest code at each stage. All runs retire 26,345,473 instructions in
+64,880,639 base cycles. The baseline uses the original compiler from
+17f3ff4 with the added test driver. Timings vary with host load. Use the
+instruction counts for comparison.
+
+| Lowering | Memory | I/GI | C/GI | MIPS | Prep (s) | Text |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Original unit boundaries | exact | 53.683 | 6.722 | 373.9 | 0.404 | 29,536 |
+| Short call paths | exact | 17.402 | 1.985 | 1,344.8 | 0.479 | 37,836 |
+| Also check whole transfer ranges | exact | 15.269 | 1.707 | 1,857.4 | 0.344 | 34,316 |
+| Original unit boundaries | direct | 47.948 | 7.224 | 345.7 | 0.347 | 23,720 |
+| Short call paths | direct | 13.255 | 1.515 | 2,445.1 | 0.268 | 26,764 |
+
+The exact path uses 71.6% fewer host instructions at a text size increase
+of 16.2%. Direct mode needs no extra transfer guard in this workload.
+The direct instruction count fell 72.4% with 12.8% more text. This is a
+specific trade-off for loops with small, scattered functions. A final change also
+keeps short loops together across a normal unit boundary. A recheck found
+15.271 and 13.283 I/GI on scattered calls with identical text sizes. All
+common kernels also kept the original text sizes in both modes.
+The original measurements above and the sibling controls below remain paired.
+
+| Recheck, I/GI | K1 | K2 | K3 | K4 | K5 | K6 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Direct | 1.670 | 2.371 | 2.432 | 7.307 | 1.411 | 7.159 |
+| Exact | 1.733 | 4.994 | 5.268 | 9.145 | 2.205 | 6.692 |
+
 ## Sibling controls
 
 Warm I/GI for the common programs on this host. A guest instruction can do
@@ -98,16 +128,20 @@ were changed.
 96a71e474305e2ba177bcc5427a46f5429582bc8 with this project's bare-metal
 port, ran on the same core and host. Single context, 2,000 bytes, 200,000
 iterations per run. Both runs passed the upstream correctness checks.
-Preparation took 13.6314 s and produced 1,387,156 bytes of native text.
+Preparation took 21.4237 s and produced 1,335,972 bytes of native text.
 
 ~~~text
-CoreMark 1.0 : 4878 / Clang 19.1.7 -O3 -mcpu=cortex-m4 -mthumb -mfloat-abi=soft -ffreestanding -fno-jump-tables -fno-unwind-tables -falign-functions=2 / STACK
+CoreMark 1.0 : 6250 / Clang 19.1.7 -O3 -mcpu=cortex-m4 -mthumb -mfloat-abi=soft -ffreestanding -fno-jump-tables -fno-unwind-tables -falign-functions=2 / STACK
 ~~~
 
 | Run | Timer (ms) | Printed seconds | Iterations/s | Seed CRC | List | Matrix | State | Final | Guest instructions |
 | --- | ---: | ---: | ---: | --- | --- | --- | --- | --- | ---: |
-| Performance | 41,029 | 41 | 4,878 | e9f5 | e714 | 1fd7 | 8e3a | 4983 | 64,667,591,612 |
-| Validation | 57,898 | 57 | 3,508 | 18f2 | e3c1 | 0747 | 8d84 | 5b5d | 64,695,113,988 |
+| Performance | 32,633 | 32 | 6,250 | e9f5 | e714 | 1fd7 | 8e3a | 4983 | 64,667,591,612 |
+| Validation | 29,271 | 29 | 6,896 | 18f2 | e3c1 | 0747 | 8d84 | 5b5d | 64,695,113,988 |
+
+The earlier 17f3ff4 build used 1,387,156 text bytes, prepared in 13.6314 s
+and measured 41,029 and 57,898 ms for the same guest instruction totals
+and checksums. Host load differed between runs.
 
 The score uses whole seconds as printed by the integer timer port. These
 figures describe a virtual CPU on the specified host. The timer measures

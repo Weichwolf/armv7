@@ -334,6 +334,115 @@ void traps() {
         "unaligned trap boundary");
 }
 
+void remote() {
+  constexpr auto endpoint = 0x50000000U;
+
+  struct Port {
+    Core *cpu = nullptr;
+    unsigned count = 0;
+
+    static bool
+    read(void *owner, std::uint32_t address, unsigned width, std::uint32_t &value) noexcept {
+      auto &port = *static_cast<Port *>(owner);
+      if (address != endpoint || width != 4 || ++port.count == 3) { return false; }
+      value = port.count == 1 ? 0 : 27;
+      port.cpu->request_yield();
+      return true;
+    }
+  } port;
+
+  Machine m("remote", {&port, Port::read, nullptr});
+  port.cpu = &m.cpu;
+  m.install();
+  Registers start;
+  start.r[0] = endpoint;
+  start.r[4] = 3;
+  m.start(start);
+  const auto entry = origin + std::uint32_t(m.code.size()) - 8;
+  for (unsigned turn = 0; turn < 2; ++turn) {
+    auto result = m.cpu.run(500);
+    auto r = m.cpu.registers().r;
+    check(result.execution == ExecutionState::yielded && r[15] == entry + 2 &&
+              r[14] == origin + 254 * 2 + 5 && r[4] == 3 - turn && r[2] == 27 * turn && !r[3] &&
+              port.count == turn + 1,
+          "yield within remote callee");
+  }
+  auto fault = m.cpu.run(100).fault;
+  auto r = m.cpu.registers().r;
+  check(fault.kind == Fault::Kind::memory && fault.guest_pc == entry && fault.address == endpoint &&
+            r[3] == 27 && r[4] == 1 && port.count == 3,
+        "remote callee fault and both return paths");
+}
+
+void transfers() {
+  constexpr auto edge = base + 0x10000;
+
+  struct Port {
+    Core *cpu = nullptr;
+    unsigned reads = 0, writes = 0;
+    std::uint32_t value = 0;
+    bool refuse = false;
+
+    static bool
+    read(void *owner, std::uint32_t address, unsigned width, std::uint32_t &data) noexcept {
+      auto &p = *static_cast<Port *>(owner);
+      ++p.reads;
+      data = p.value + 1;
+      return address == edge && width == 4 && !p.refuse;
+    }
+
+    static bool
+    write(void *owner, std::uint32_t address, unsigned width, std::uint32_t data) noexcept {
+      auto &p = *static_cast<Port *>(owner);
+      ++p.writes;
+      if (address != edge || width != sizeof(data) || p.refuse) { return false; }
+      p.value = data;
+      p.cpu->request_yield();
+      return true;
+    }
+  } port;
+
+  Machine m("transfers", {&port, Port::read, Port::write});
+  port.cpu = &m.cpu;
+  m.install();
+  Registers r;
+  r.r[0] = r.r[1] = edge - 4;
+  r.r[2] = 7;
+  r.r[3] = 19;
+  m.start(r);
+  auto start = m.cpu.save();
+  auto stopped = m.cpu.run(20);
+  check(stopped.execution == ExecutionState::yielded && stopped.progress == Progress{1, 3} &&
+            port.writes == 1 && !port.reads && port.value == 19 && m.read(0xfffc) == 7 &&
+            m.cpu.registers().r[0] == edge + 4,
+        "split multiple store yields once after writeback");
+  auto resume = m.cpu.save();
+  auto result = m.cpu.run(20);
+  auto &cpu = m.cpu;
+  check(result.execution == ExecutionState::stopped && port.reads == 1 &&
+            cpu.registers().r[1] == edge + 4 && cpu.registers().r[4] == 7 &&
+            cpu.registers().r[5] == 20,
+        "split multiple load");
+  port.refuse = true;
+  cpu.restore(resume);
+  auto fault = cpu.run(20).fault;
+  check(fault.guest_pc == origin + 2 && !fault.writing && fault.address == edge &&
+            cpu.registers().r[4] == 7 && cpu.registers().r[5] == 0 &&
+            cpu.registers().r[1] == edge - 4,
+        "fault on second load leaves first register and suppresses writeback");
+  cpu.restore(start);
+  std::ranges::fill(m.ram, std::byte{});
+  fault = cpu.run(20).fault;
+  check(fault.guest_pc == origin && fault.writing && fault.address == edge &&
+            cpu.registers().r[0] == edge - 4 && m.read(0xfffc) == 7 && port.writes == 2,
+        "fault on second store leaves first word and suppresses writeback");
+  cpu.restore(start);
+  r.r[0] = base + 2;
+  m.start(r);
+  check(cpu.run(20).fault.kind == Fault::Kind::usage && m.read(0) == 0 && port.writes == 2,
+        "unaligned multiple store");
+}
+
 void load_pc() {
   struct Source {
     Core *cpu = nullptr;
@@ -396,5 +505,7 @@ void lifecycle() {
   system_registers();
   traps();
   load_pc();
+  transfers();
+  remote();
   transitions();
 }

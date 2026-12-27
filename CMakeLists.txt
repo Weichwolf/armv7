@@ -18,7 +18,7 @@ set(armv7_sources
   src/escape.cpp src/escape.hpp
   src/jit/decode.cpp src/jit/decode.hpp
   src/jit/image.cpp src/jit/image.hpp src/jit/native.cpp
-  src/jit/loops.cpp src/jit/lower.cpp src/jit/lower.hpp src/jit/arithmetic.cpp
+  src/jit/calls.cpp src/jit/loops.cpp src/jit/lower.cpp src/jit/lower.hpp src/jit/arithmetic.cpp
   src/jit/memory.cpp src/jit/dsp.cpp src/jit/vfp.cpp)
 add_library(armv7 STATIC ${armv7_sources})
 target_include_directories(armv7 SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
@@ -93,6 +93,8 @@ if(ARMV7_BUILD_TESTING)
   target_include_directories(armv7_bench SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
   target_link_libraries(armv7_bench PRIVATE LLVM)
   target_compile_options(armv7_bench PRIVATE -O3)
+  add_test(NAME calls_exact COMMAND armv7_bench calls exact)
+  add_test(NAME calls_direct COMMAND armv7_bench calls direct)
   add_test(NAME bench_exact COMMAND armv7_bench all exact)
 endif()
 

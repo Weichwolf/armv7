@@ -87,5 +87,6 @@ struct Program {
   std::vector<std::size_t> starts;
 };
 
+void link_calls(std::span<Program> programs);
 [[nodiscard]] std::vector<Program> decode(Image &image);
 } // namespace armv7::detail
