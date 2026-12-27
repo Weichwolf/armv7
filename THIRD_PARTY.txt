@@ -1,0 +1,10 @@
+Project code is GPL-3.0-only. See LICENSE.
+The common core contract, build presets and CMake support, license, style,
+interface conventions, artifact and native LLVM support, signal adapter and
+portable benchmark references are copied or adapted from Weichwolf/armv5
+be057149d770c58d8eb08c0d4b2db1610ecc05c6 (GPL-3.0-only), including its
+cpu12-derived build files. The Thumb-2/DSP/FP decoder, lowering and M-profile
+execution model are independent. No checkout of another core is required.
+LLVM 19 is used under Apache-2.0 WITH LLVM-exception. See https://llvm.org/LICENSE.txt.
+The Darwin header adapter applies the aligned-buffer change from llvm-project
+6a5dd04013a1442ed4c5861216c8c67a81f37ed0 to an untracked build header.

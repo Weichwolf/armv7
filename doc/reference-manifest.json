@@ -1,0 +1,11 @@
+{
+  "references": [
+    {
+      "title": "Armv7-M Architecture Reference Manual",
+      "revision": "Arm DDI 0403E.e (ID021621)",
+      "url": "https://documentation-service.arm.com/static/606dc36485368c4c2b1bf62f?lang=en",
+      "size": 5957561,
+      "sha256": "76500176d20f897eaf05eeadb5a6202cef641e332073b107905c8898e0ee0747"
+    }
+  ]
+}

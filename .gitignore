@@ -1,0 +1,12 @@
+/build/
+/doc/local/
+/CMakeUserPresets.json
+__pycache__/
+*.pyc
+.DS_Store
+/local/
+*.bin
+*.mid
+*.zip
+*.wav
+.ruff_cache/
